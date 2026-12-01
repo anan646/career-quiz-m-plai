@@ -5,12 +5,14 @@
 
   var data = window.CareerQuizData;
   var scoring = window.CareerQuizScoring;
+  var mascots = window.CareerQuizMascots;
 
   var state = {
     screen: 'welcome',
     currentIndex: 0,
     answers: {},
-    lastResult: null
+    lastResult: null,
+    autoAdvanceTimer: null
   };
 
   var els = {};
@@ -35,7 +37,7 @@
         answers: state.answers
       }));
     } catch (e) {
-      // Ignore storage errors (e.g. private browsing)
+      // Ignore storage errors
     }
   }
 
@@ -61,6 +63,13 @@
     }
   }
 
+  function clearAutoAdvance() {
+    if (state.autoAdvanceTimer) {
+      clearTimeout(state.autoAdvanceTimer);
+      state.autoAdvanceTimer = null;
+    }
+  }
+
   function showToast(message) {
     var toast = els.toast;
     toast.textContent = message;
@@ -72,11 +81,20 @@
   }
 
   function switchScreen(name) {
+    clearAutoAdvance();
     state.screen = name;
     els.welcomeScreen.hidden = name !== 'welcome';
     els.quizScreen.hidden = name !== 'quiz';
     els.resultScreen.hidden = name !== 'result';
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderWelcomeMascots() {
+    if (!mascots || !els.welcomeMascots) return;
+    var previewKeys = ['RI', 'IA', 'AE'];
+    els.welcomeMascots.innerHTML = previewKeys.map(function (key) {
+      return mascots.renderMascotSvg(key, 'welcome-mascot-mini');
+    }).join('');
   }
 
   function isQuestionAnswered(q) {
@@ -88,7 +106,14 @@
     return typeof ans === 'string' && ans.length > 0;
   }
 
-  function renderQuiz() {
+  function animateQuestionCard() {
+    if (!els.questionCard) return;
+    els.questionCard.classList.remove('is-entering');
+    void els.questionCard.offsetWidth;
+    els.questionCard.classList.add('is-entering');
+  }
+
+  function renderQuiz(animate) {
     var questions = data.QUESTIONS;
     var q = questions[state.currentIndex];
     var section = data.SECTIONS.find(function (s) { return s.id === q.section; });
@@ -96,17 +121,21 @@
     var pct = Math.round(((state.currentIndex + 1) / total) * 100);
 
     els.sectionBadge.textContent = section ? section.title : '';
-    els.questionCounter.textContent = 'ข้อที่ ' + q.number + ' / ' + total;
+    els.questionCounter.textContent = 'ข้อที่ ' + q.number + ' / ' + total + ' (' + pct + '%)';
     els.progressBarFill.style.width = pct + '%';
     els.progressBar.setAttribute('aria-valuenow', String(pct));
     els.sectionDesc.textContent = section ? section.description : '';
 
-    // Section step pills
     els.sectionSteps.innerHTML = data.SECTIONS.map(function (s) {
       var cls = 'step-pill';
-      if (s.id === q.section) cls += ' is-active';
-      else if (s.id < q.section) cls += ' is-done';
-      return '<span class="' + cls + '">' + s.id + '. ' + escapeHtml(s.shortTitle) + '</span>';
+      var prefix = s.id + '. ';
+      if (s.id === q.section) {
+        cls += ' is-active';
+      } else if (s.id < q.section) {
+        cls += ' is-done';
+        prefix = '✓ ';
+      }
+      return '<span class="' + cls + '">' + prefix + escapeHtml(s.shortTitle) + '</span>';
     }).join('');
 
     els.questionPrompt.textContent = q.prompt;
@@ -120,7 +149,6 @@
         ? Array.isArray(currentAnswer) && currentAnswer.indexOf(opt.id) !== -1
         : currentAnswer === opt.id;
 
-      var tagHtml = opt.tag ? '<span class="option-tag">' + escapeHtml(opt.tag) + '</span>' : '';
       var indicatorType = q.type === 'multi' ? 'checkbox' : 'radio';
 
       return (
@@ -128,30 +156,40 @@
           '<span class="option-key" aria-hidden="true">' + (optionLetters[idx] || (idx + 1)) + '</span>' +
           '<span class="option-body">' +
             '<span class="option-label">' + escapeHtml(opt.label) + '</span>' +
-            tagHtml +
           '</span>' +
           '<span class="option-check ' + indicatorType + '" aria-hidden="true"></span>' +
         '</button>'
       );
     }).join('');
 
-    // Multi-select counter
     if (q.type === 'multi') {
       var count = Array.isArray(currentAnswer) ? currentAnswer.length : 0;
       els.multiHint.hidden = false;
       els.multiHint.textContent = 'เลือกแล้ว ' + count + ' / ' + (q.maxSelect || 2) + ' ข้อ';
+      els.autoAdvanceNote.textContent = 'เลือกครบแล้วกด "ข้อถัดไป"';
+    } else if (state.currentIndex === total - 1) {
+      els.multiHint.hidden = true;
+      els.autoAdvanceNote.textContent = 'ข้อสุดท้ายแล้ว กดปุ่มเพื่อดูผลลัพธ์';
     } else {
       els.multiHint.hidden = true;
+      els.autoAdvanceNote.textContent = 'แตะเลือกเพื่อไปข้อถัดไปอัตโนมัติ';
     }
 
     els.prevBtn.disabled = state.currentIndex === 0;
     var answered = isQuestionAnswered(q);
     els.nextBtn.disabled = !answered;
-    els.nextBtn.textContent = state.currentIndex === total - 1 ? 'ดูผลลัพธ์ของฉัน →' : 'ข้อถัดไป →';
+    els.nextBtn.textContent = state.currentIndex === total - 1 ? 'ดูคาแรคเตอร์ของฉัน ✨' : 'ข้อถัดไป →';
+
+    if (animate) {
+      animateQuestionCard();
+    }
   }
 
   function handleOptionSelect(optionId) {
+    clearAutoAdvance();
     var q = data.QUESTIONS[state.currentIndex];
+    var isLast = state.currentIndex === data.QUESTIONS.length - 1;
+
     if (q.type === 'multi') {
       var list = Array.isArray(state.answers[q.id]) ? state.answers[q.id].slice() : [];
       var existingIdx = list.indexOf(optionId);
@@ -167,15 +205,24 @@
         list.push(optionId);
       }
       state.answers[q.id] = list;
+      saveState();
+      renderQuiz(false);
     } else {
       state.answers[q.id] = optionId;
-    }
+      saveState();
+      renderQuiz(false);
 
-    saveState();
-    renderQuiz();
+      if (!isLast) {
+        state.autoAdvanceTimer = setTimeout(function () {
+          state.autoAdvanceTimer = null;
+          goNext();
+        }, 300);
+      }
+    }
   }
 
   function goNext() {
+    clearAutoAdvance();
     var q = data.QUESTIONS[state.currentIndex];
     if (!isQuestionAnswered(q)) {
       showToast('กรุณาเลือกคำตอบก่อนไปข้อถัดไป');
@@ -185,17 +232,18 @@
     if (state.currentIndex < data.QUESTIONS.length - 1) {
       state.currentIndex += 1;
       saveState();
-      renderQuiz();
+      renderQuiz(true);
     } else {
       finishQuiz();
     }
   }
 
   function goPrev() {
+    clearAutoAdvance();
     if (state.currentIndex > 0) {
       state.currentIndex -= 1;
       saveState();
-      renderQuiz();
+      renderQuiz(true);
     }
   }
 
@@ -208,7 +256,6 @@
   }
 
   function renderRadarSvg(ranked) {
-    // Keep fixed axis order R, I, A, S, E, C around hexagon
     var order = scoring.RIASEC_ORDER;
     var mapByCode = {};
     ranked.forEach(function (r) { mapByCode[r.code] = r; });
@@ -288,17 +335,22 @@
     var track = data.STUDY_TRACKS[result.meta.studyTrack];
     var clarityTip = 'ลองเลือกทำ 1 กิจกรรมจากเช็กลิสต์ Portfolio ด้านล่างในเดือนนี้ เพื่อทดสอบว่าตัวเอง "ชอบจริง" และใช้ต่อยอดใน TCAS รอบ 1 ได้ทันที';
     var focusLabel = data.FOCUS_LABELS[result.meta.focusGoal] || '';
+    var mascotCfg = mascots ? mascots.MASCOT_CONFIGS[result.canonicalKey] : null;
+
+    if (mascots && els.resultMascotBox) {
+      els.resultMascotBox.innerHTML = mascots.renderMascotSvg(result.canonicalKey, 'mascot-svg');
+      els.resultMascotName.textContent = mascotCfg ? mascotCfg.name : profile.archetype;
+    }
 
     els.resultCodeBadge.textContent = result.primary.code + ' + ' + result.secondary.code;
     els.resultArchetype.textContent = profile.archetype;
     els.resultArchetypeEn.textContent = profile.archetypeEn;
-    els.resultTagline.textContent = profile.tagline;
+    els.resultTagline.textContent = '“' + profile.tagline + '”';
     els.resultSummary.textContent = profile.summary;
 
     els.resultStyleBadge.textContent = result.balanceStyle.label;
     els.resultStyleDesc.textContent = result.balanceStyle.description;
 
-    // Value chips
     if (result.coreValues.length > 0) {
       els.resultValuesRow.hidden = false;
       els.resultValuesChips.innerHTML = result.coreValues.map(function (v) {
@@ -308,7 +360,6 @@
       els.resultValuesRow.hidden = true;
     }
 
-    // Radar chart + Bars
     els.radarContainer.innerHTML = renderRadarSvg(result.ranked);
     els.dimensionBars.innerHTML = result.ranked.map(function (item, idx) {
       var isTop = idx < 2;
@@ -330,13 +381,11 @@
       );
     }).join('');
 
-    // Study track + clarity box
     els.studyTrackLabel.textContent = track ? track.label : 'ไม่ระบุ';
     els.studyTrackAdvice.textContent = track ? track.advice : '';
     els.clarityAdvice.textContent = clarityTip;
     els.focusBadge.textContent = 'โฟกัสที่คุณเลือก: ' + focusLabel;
 
-    // Build 3 insight cards and order them so chosen focus comes first
     var sectionsMap = {
       faculties: renderFacultiesSection(profile, result.meta),
       careers: renderCareersSection(profile),
@@ -404,25 +453,31 @@
   }
 
   function renderPortfolioSection(profile) {
-    var listHtml = profile.portfolioIdeas.map(function (idea, idx) {
+    var listHtml = profile.portfolioIdeas.map(function (idea) {
       return (
-        '<li class="portfolio-item">' +
-          '<span class="portfolio-num">' + (idx + 1) + '</span>' +
-          '<span>' + escapeHtml(idea) + '</span>' +
+        '<li>' +
+          '<label class="portfolio-check-item">' +
+            '<input type="checkbox" class="portfolio-cb" />' +
+            '<span class="portfolio-text">' + escapeHtml(idea) + '</span>' +
+          '</label>' +
         '</li>'
       );
     }).join('');
 
     return (
       '<h3>Portfolio Checklist — เริ่มทำได้ทันทีใน 1 เดือน</h3>' +
-      '<p class="section-sub">เลือกทำ 1–2 ข้อด้านล่างเพื่อเก็บเป็นผลงานจริงสำหรับ TCAS รอบ 1 และทดสอบว่าตัวเองชอบสายนี้จริงไหม</p>' +
-      '<ol class="portfolio-list">' + listHtml + '</ol>'
+      '<p class="section-sub">ติ๊กเลือก 1–2 ข้อด้านล่างที่คุณอยากลองลงมือทำเป็นผลงานจริงสำหรับ TCAS รอบ 1</p>' +
+      '<ul class="portfolio-list">' + listHtml + '</ul>'
     );
   }
 
   function copyResultSummary() {
     if (!state.lastResult) return;
     var text = scoring.formatSummaryText(state.lastResult, data);
+    var mascotCfg = mascots ? mascots.MASCOT_CONFIGS[state.lastResult.canonicalKey] : null;
+    if (mascotCfg) {
+      text = 'ตัวการ์ตูนประจำสาย: ' + mascotCfg.name + '\n' + text;
+    }
 
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () {
@@ -475,20 +530,19 @@
     return lines;
   }
 
-  function downloadResultCard() {
-    if (!state.lastResult) return;
+  function renderCanvasAndDownload(mascotImg) {
     var r = state.lastResult;
     var profile = r.pairProfile;
     var track = data.STUDY_TRACKS[r.meta.studyTrack];
+    var mascotCfg = mascots ? mascots.MASCOT_CONFIGS[r.canonicalKey] : null;
 
     var canvas = document.createElement('canvas');
     var W = 1080;
-    var H = 1350;
+    var H = 1380;
     canvas.width = W;
     canvas.height = H;
     var ctx = canvas.getContext('2d');
 
-    // Background
     var bgGrad = ctx.createLinearGradient(0, 0, W, H);
     bgGrad.addColorStop(0, '#EEF2FF');
     bgGrad.addColorStop(0.5, '#F8FAFC');
@@ -496,35 +550,44 @@
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // Header banner
-    var headGrad = ctx.createLinearGradient(60, 60, W - 60, 340);
-    headGrad.addColorStop(0, '#4338CA');
+    // Header banner with mascot on the right
+    var headGrad = ctx.createLinearGradient(60, 60, W - 60, 390);
+    headGrad.addColorStop(0, '#1E1B4B');
+    headGrad.addColorStop(0.55, '#4338CA');
     headGrad.addColorStop(1, '#7C3AED');
-    roundRect(ctx, 60, 60, W - 120, 310, 32);
+    roundRect(ctx, 60, 60, W - 120, 340, 32);
     ctx.fillStyle = headGrad;
     ctx.fill();
 
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.font = '600 24px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText('NEXTSTEP M.ปลาย • ผลลัพธ์ค้นหาตัวตน RIASEC', 105, 118);
+    ctx.font = '600 22px "Prompt", "Noto Sans Thai", sans-serif';
+    ctx.fillText('NEXTSTEP ม.ปลาย • คาแรคเตอร์ตัวตน RIASEC', 100, 114);
 
     // Code pill
-    roundRect(ctx, 105, 145, 160, 60, 18);
+    roundRect(ctx, 100, 140, 156, 54, 16);
     ctx.fillStyle = 'rgba(255,255,255,0.2)';
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 34px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText(r.primary.code + ' + ' + r.secondary.code, 134, 187);
+    ctx.font = '700 30px "Prompt", "Noto Sans Thai", sans-serif';
+    ctx.fillText(r.primary.code + ' + ' + r.secondary.code, 130, 178);
 
-    ctx.font = '700 48px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText(profile.archetype, 105, 265);
+    ctx.font = '700 42px "Prompt", "Noto Sans Thai", sans-serif';
+    ctx.fillText(profile.archetype, 100, 252);
 
-    ctx.fillStyle = '#E0E7FF';
-    ctx.font = '500 26px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText(profile.archetypeEn + '  |  สายการเรียน: ' + (track ? track.label : '-'), 105, 315);
+    ctx.fillStyle = '#C7D2FE';
+    ctx.font = '500 24px "Prompt", "Noto Sans Thai", sans-serif';
+    ctx.fillText(profile.archetypeEn, 100, 294);
+
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = '600 22px "Prompt", "Noto Sans Thai", sans-serif';
+    ctx.fillText((mascotCfg ? mascotCfg.name + '  •  ' : '') + 'สาย: ' + (track ? track.label : '-'), 100, 345);
+
+    if (mascotImg) {
+      ctx.drawImage(mascotImg, 725, 92, 260, 260);
+    }
 
     // Tagline card
-    roundRect(ctx, 60, 400, W - 120, 150, 24);
+    roundRect(ctx, 60, 428, W - 120, 148, 24);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
     ctx.strokeStyle = '#E2E8F0';
@@ -532,28 +595,28 @@
     ctx.stroke();
 
     ctx.fillStyle = '#0F172A';
-    ctx.font = '700 28px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText('“' + profile.tagline + '”', 100, 455);
+    ctx.font = '700 26px "Prompt", "Noto Sans Thai", sans-serif';
+    ctx.fillText('“' + profile.tagline + '”', 100, 480);
 
     ctx.fillStyle = '#475569';
-    ctx.font = '400 23px "Prompt", "Noto Sans Thai", sans-serif';
+    ctx.font = '400 22px "Prompt", "Noto Sans Thai", sans-serif';
     var summaryLines = wrapTextLines(ctx, profile.summary, W - 200).slice(0, 2);
     summaryLines.forEach(function (line, i) {
-      ctx.fillText(line, 100, 498 + i * 32);
+      ctx.fillText(line, 100, 522 + i * 31);
     });
 
     // Top 6 scores card
-    roundRect(ctx, 60, 580, W - 120, 310, 24);
+    roundRect(ctx, 60, 604, W - 120, 310, 24);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#0F172A';
     ctx.font = '700 26px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText('คะแนนความถนัด 6 ด้าน (RIASEC)', 100, 632);
+    ctx.fillText('คะแนนความถนัด 6 ด้าน (RIASEC)', 100, 656);
 
     r.ranked.forEach(function (item, idx) {
-      var y = 678 + idx * 34;
+      var y = 702 + idx * 34;
       ctx.fillStyle = '#334155';
       ctx.font = '600 21px "Prompt", "Noto Sans Thai", sans-serif';
       ctx.fillText(item.code + ' ' + item.meta.nameTh, 100, y);
@@ -572,42 +635,60 @@
     });
 
     // Faculties & Modern careers card
-    roundRect(ctx, 60, 920, W - 120, 340, 24);
+    roundRect(ctx, 60, 942, W - 120, 348, 24);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#4F46E5';
     ctx.font = '700 25px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText('คณะแนะนำ (TCAS)', 100, 975);
+    ctx.fillText('คณะแนะนำ (TCAS)', 100, 996);
 
     ctx.fillStyle = '#1E293B';
     ctx.font = '500 22px "Prompt", "Noto Sans Thai", sans-serif';
     profile.faculties.slice(0, 3).forEach(function (f, i) {
-      ctx.fillText('• ' + f.name, 100, 1018 + i * 34);
+      ctx.fillText('• ' + f.name, 100, 1038 + i * 34);
     });
 
     ctx.fillStyle = '#0D9488';
     ctx.font = '700 25px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText('อาชีพที่น่าจับตามอง', 100, 1148);
+    ctx.fillText('อาชีพที่น่าจับตามอง', 100, 1170);
 
     ctx.fillStyle = '#1E293B';
     ctx.font = '500 22px "Prompt", "Noto Sans Thai", sans-serif';
     var careerText = profile.modernCareers.concat(profile.classicCareers.slice(0, 1)).join('  •  ');
     var careerLines = wrapTextLines(ctx, careerText, W - 200).slice(0, 2);
     careerLines.forEach(function (line, i) {
-      ctx.fillText(line, 100, 1188 + i * 34);
+      ctx.fillText(line, 100, 1210 + i * 34);
     });
 
     ctx.fillStyle = '#64748B';
     ctx.font = '500 20px "Prompt", "Noto Sans Thai", sans-serif';
-    ctx.fillText('สร้างโดยแบบฟอร์มค้นหาตัวตน ม.ปลาย (RIASEC Career Blueprint)', 60, 1308);
+    ctx.fillText('NextStep ม.ปลาย • anan646.github.io/career-quiz-m-plai', 60, 1338);
 
     var link = document.createElement('a');
     link.download = 'career-result-' + r.topCode + '.png';
     link.href = canvas.toDataURL('image/png');
     link.click();
-    showToast('ดาวน์โหลดการ์ดผลลัพธ์ PNG แล้ว!');
+    showToast('ดาวน์โหลดการ์ดผลลัพธ์พร้อมตัวการ์ตูนแล้ว!');
+  }
+
+  function downloadResultCard() {
+    if (!state.lastResult) return;
+    if (!mascots) {
+      renderCanvasAndDownload(null);
+      return;
+    }
+
+    var svgStr = mascots.renderMascotSvg(state.lastResult.canonicalKey);
+    var img = new Image();
+    img.onload = function () {
+      renderCanvasAndDownload(img);
+    };
+    img.onerror = function () {
+      renderCanvasAndDownload(null);
+    };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
   }
 
   function roundRect(ctx, x, y, w, h, r) {
@@ -646,6 +727,32 @@
     document.body.style.overflow = '';
   }
 
+  function openGalleryModal() {
+    if (!mascots || !els.galleryGrid) return;
+    var keys = Object.keys(data.PAIR_PROFILES);
+    els.galleryGrid.innerHTML = keys.map(function (key) {
+      var p = data.PAIR_PROFILES[key];
+      var m = mascots.MASCOT_CONFIGS[key];
+      var svg = mascots.renderMascotSvg(key);
+      return (
+        '<div class="gallery-card">' +
+          svg +
+          '<span class="gallery-code">' + key.split('').join(' + ') + '</span>' +
+          '<strong>' + escapeHtml(p.archetype) + '</strong>' +
+          '<span class="gallery-sub">' + escapeHtml(m ? m.name : p.archetypeEn) + '</span>' +
+        '</div>'
+      );
+    }).join('');
+
+    els.galleryModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeGalleryModal() {
+    els.galleryModal.hidden = true;
+    document.body.style.overflow = '';
+  }
+
   function copyQuestionsForForm() {
     var lines = data.QUESTIONS.map(function (q) {
       var header = 'ข้อ ' + q.number + '. ' + q.prompt + ' (' + (q.type === 'multi' ? 'เลือกได้สูงสุด ' + q.maxSelect + ' ข้อ' : 'เลือก 1 ข้อ') + ')';
@@ -675,17 +782,23 @@
       state.answers = {};
       clearSavedState();
     }
-    renderQuiz();
+    renderQuiz(true);
     switchScreen('quiz');
   }
 
   function init() {
     els = {
       welcomeScreen: $('welcomeScreen'),
+      welcomeMascots: $('welcomeMascots'),
       quizScreen: $('quizScreen'),
       resultScreen: $('resultScreen'),
       startBtn: $('startBtn'),
       resumeBtn: $('resumeBtn'),
+      openGalleryBtn: $('openGalleryBtn'),
+      openGalleryResultBtn: $('openGalleryResultBtn'),
+      galleryModal: $('galleryModal'),
+      closeGalleryBtn: $('closeGalleryBtn'),
+      galleryGrid: $('galleryGrid'),
       openBlueprintBtn: $('openBlueprintBtn'),
       openBlueprintFooterBtn: $('openBlueprintFooterBtn'),
       blueprintModal: $('blueprintModal'),
@@ -698,12 +811,16 @@
       progressBarFill: $('progressBarFill'),
       sectionSteps: $('sectionSteps'),
       sectionDesc: $('sectionDesc'),
+      questionCard: $('questionCard'),
       questionPrompt: $('questionPrompt'),
       questionHelper: $('questionHelper'),
       optionsGrid: $('optionsGrid'),
       multiHint: $('multiHint'),
+      autoAdvanceNote: $('autoAdvanceNote'),
       prevBtn: $('prevBtn'),
       nextBtn: $('nextBtn'),
+      resultMascotBox: $('resultMascotBox'),
+      resultMascotName: $('resultMascotName'),
       resultCodeBadge: $('resultCodeBadge'),
       resultArchetype: $('resultArchetype'),
       resultArchetypeEn: $('resultArchetypeEn'),
@@ -726,6 +843,8 @@
       toast: $('toast')
     };
 
+    renderWelcomeMascots();
+
     var saved = loadSavedState();
     if (saved && Object.keys(saved.answers).length > 0) {
       els.resumeBtn.hidden = false;
@@ -746,6 +865,15 @@
       handleOptionSelect(btn.getAttribute('data-option-id'));
     });
 
+    els.insightSections.addEventListener('change', function (e) {
+      if (e.target && e.target.classList.contains('portfolio-cb')) {
+        var label = e.target.closest('.portfolio-check-item');
+        if (label) {
+          label.classList.toggle('is-checked', e.target.checked);
+        }
+      }
+    });
+
     els.prevBtn.addEventListener('click', goPrev);
     els.nextBtn.addEventListener('click', goNext);
 
@@ -763,9 +891,20 @@
       if (e.target === els.blueprintModal) closeBlueprintModal();
     });
 
+    els.openGalleryBtn.addEventListener('click', openGalleryModal);
+    els.openGalleryResultBtn.addEventListener('click', openGalleryModal);
+    els.closeGalleryBtn.addEventListener('click', closeGalleryModal);
+    els.galleryModal.addEventListener('click', function (e) {
+      if (e.target === els.galleryModal) closeGalleryModal();
+    });
+
     document.addEventListener('keydown', function (e) {
       if (!els.blueprintModal.hidden && e.key === 'Escape') {
         closeBlueprintModal();
+        return;
+      }
+      if (!els.galleryModal.hidden && e.key === 'Escape') {
+        closeGalleryModal();
         return;
       }
       if (state.screen !== 'quiz') return;
