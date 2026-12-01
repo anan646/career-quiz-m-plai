@@ -102,6 +102,21 @@ body {
   flex-direction: column;
 }
 
+body.is-welcome .topbar,
+body.is-welcome .footer {
+  display: none;
+}
+
+body.is-welcome .app-shell {
+  justify-content: center;
+  padding-top: 24px;
+  padding-bottom: 24px;
+}
+
+body.is-welcome .main-content {
+  flex: 0 1 auto;
+}
+
 /* Topbar */
 .topbar {
   display: flex;
@@ -242,7 +257,7 @@ body {
   grid-template-columns: 1.2fr 0.9fr;
   gap: 28px;
   align-items: center;
-  margin-bottom: 28px;
+  margin-bottom: 0;
 }
 
 .hero-badge {
