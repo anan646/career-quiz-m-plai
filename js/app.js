@@ -83,6 +83,7 @@
   function switchScreen(name) {
     clearAutoAdvance();
     state.screen = name;
+    document.body.classList.toggle('is-welcome', name === 'welcome');
     els.welcomeScreen.hidden = name !== 'welcome';
     els.quizScreen.hidden = name !== 'quiz';
     els.resultScreen.hidden = name !== 'result';
